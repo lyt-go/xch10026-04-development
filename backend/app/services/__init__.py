@@ -20,11 +20,21 @@ from app.services.survey_report import SurveyReportService
 from app.services.quality_check import QualityCheckService
 from app.services.equipment_calib import EquipmentCalibService
 from app.services.data_archive import DataArchiveService
+from app.services.finalization_modules import (
+    FinalizationReceiptService,
+    FinalizationRequestService,
+    SealingHandoverService,
+    StratumCorrectionService,
+)
 
 SERVICES: dict[str, BaseModuleService] = {
     "project_register": ProjectRegisterService(),
     "borehole_record": BoreholeRecordService(),
     "stratum_layer": StratumLayerService(),
+    "stratum_correction": StratumCorrectionService(),
+    "finalization_request": FinalizationRequestService(),
+    "finalization_receipt": FinalizationReceiptService(),
+    "sealing_handover": SealingHandoverService(),
     "soil_sample": SoilSampleService(),
     "lab_test": LabTestService(),
     "in_situ_test": InSituTestService(),

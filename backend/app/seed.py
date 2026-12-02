@@ -653,3 +653,121 @@ SEED_ROWS: dict[str, list[dict[str, Any]]] = {
   '归档状态': '数据归档样例3',
   '备注说明': '数据归档样例3'}]
 }
+
+
+# ---------------------------------------------------------------------------
+# 终孔核验与封孔交接场景样例
+#
+# BH17 的既有数据（钻孔、三段原分层、土样、钻探日志）在 ensure 里由
+# build_bh17_seed() 生成，保证按业务顺序得到“原方案已复核 0–4/4–9/9–12”。
+# ---------------------------------------------------------------------------
+
+FINALIZATION_SEED_ROWS: dict[str, list[dict[str, Any]]] = {
+    "stratum_correction": [],
+    "finalization_request": [],
+    "finalization_receipt": [],
+    "sealing_handover": [],
+}
+
+
+def build_bh17_seed() -> dict[str, list[dict[str, Any]]]:
+    """返回 BH17 及其邻孔 BH18 的初始样例行。"""
+    now = "2026-09-10"
+    project = "PROJ-BH17"
+    boreholes = [
+        {
+            "id": 10, "status": "钻进中", "pending": True, "abnormal": False,
+            "钻孔编号": "BH17", "所属项目": project, "钻孔深度": "12",
+            "孔口标高": "45.20", "地下水水位": "3.5", "钻探日期": "2026-09-05",
+            "钻机型号": "XY-1", "备注说明": "终孔核验样例孔",
+        },
+        {
+            "id": 11, "status": "钻进中", "pending": True, "abnormal": False,
+            "钻孔编号": "BH18", "所属项目": project, "钻孔深度": "12",
+            "孔口标高": "45.10", "地下水水位": "3.6", "钻探日期": "2026-09-06",
+            "钻机型号": "XY-1", "备注说明": "邻孔，复核记录不能补 BH17 的缺口",
+        },
+    ]
+    strata = [
+        {   # 第 1 层 0–4，已复核
+            "id": 10, "status": "已复核", "pending": False, "abnormal": False,
+            "所属钻孔": "BH17", "层序编号": "BH17-1",
+            "层顶深度": "0", "层底深度": "4",
+            "岩土名称": "填土", "颜色描述": "灰褐", "包含物": "砖渣",
+            "记录人": "编录员", "备注说明": "原分层方案第 1 层",
+        },
+        {   # 第 2 层 4–9，已复核
+            "id": 11, "status": "已复核", "pending": False, "abnormal": False,
+            "所属钻孔": "BH17", "层序编号": "BH17-2",
+            "层顶深度": "4", "层底深度": "9",
+            "岩土名称": "粉质粘土", "颜色描述": "褐黄", "包含物": "铁锰结核",
+            "记录人": "编录员", "备注说明": "原分层方案第 2 层；更正申请拟把 7–9 改归下层",
+        },
+        {   # 第 3 层 9–12，已复核
+            "id": 12, "status": "已复核", "pending": False, "abnormal": False,
+            "所属钻孔": "BH17", "层序编号": "BH17-3",
+            "层顶深度": "9", "层底深度": "12",
+            "岩土名称": "中砂", "颜色描述": "灰白", "包含物": "石英颗粒",
+            "记录人": "编录员", "备注说明": "原分层方案第 3 层",
+        },
+        {   # 邻孔 BH18 同深度复核记录：不能被 BH17 借用
+            "id": 13, "status": "已复核", "pending": False, "abnormal": False,
+            "所属钻孔": "BH18", "层序编号": "BH18-1",
+            "层顶深度": "0", "层底深度": "12",
+            "岩土名称": "粉质粘土", "颜色描述": "褐黄", "包含物": "—",
+            "记录人": "邻孔编录员", "备注说明": "邻孔同深度复核记录",
+        },
+    ]
+    soil = [
+        {
+            "id": 10, "status": "已送检", "pending": False, "abnormal": False,
+            "样品编号": "S-BH17-1", "取样钻孔": "BH17", "取样深度": "5",
+            "样品类型": "原状样", "取样方法": "厚壁取土器", "取样人": "钻探班",
+            "取样日期": now, "备注说明": "BH17 土样",
+        },
+        {
+            "id": 11, "status": "已送检", "pending": False, "abnormal": False,
+            "样品编号": "S-BH18-1", "取样钻孔": "BH18", "取样深度": "5",
+            "样品类型": "原状样", "取样方法": "厚壁取土器", "取样人": "钻探班",
+            "取样日期": now, "备注说明": "BH18 土样",
+        },
+    ]
+    logs = [
+        {
+            "id": 10, "status": "已审阅", "pending": False, "abnormal": False,
+            "钻孔编号": "BH17", "钻进回次": "第 1–6 回次", "进尺深度": "12",
+            "岩芯采取率": "92%", "钻进异常": "无", "记录人": "钻探班",
+            "记录时间": now, "备注说明": "BH17 钻进至 12 米",
+        },
+        {
+            "id": 11, "status": "已审阅", "pending": False, "abnormal": False,
+            "钻孔编号": "BH18", "钻进回次": "第 1–6 回次", "进尺深度": "12",
+            "岩芯采取率": "90%", "钻进异常": "无", "记录人": "钻探班",
+            "记录时间": now, "备注说明": "BH18 钻进至 12 米",
+        },
+    ]
+    return {
+        "borehole_record": boreholes,
+        "stratum_layer": strata,
+        "soil_sample": soil,
+        "drilling_log": logs,
+    }
+
+
+def ensure_finalization_seed(db) -> None:
+    """把 BH17 场景样例补进（只在对应模块尚无样例行时写入，不覆盖运行数据）。"""
+    import json
+
+    for module, rows in build_bh17_seed().items():
+        current = db.execute(
+            "SELECT records FROM modules WHERE name=?", (module,)
+        ).fetchone()
+        existing = json.loads(current[0]) if current else []
+        ids = {int(row.get("id", 0)) for row in existing}
+        missing = [row for row in rows if int(row.get("id", 0)) not in ids]
+        if missing:
+            merged = existing + missing
+            db.execute(
+                "UPDATE modules SET records=? WHERE name=?",
+                (json.dumps(merged, ensure_ascii=False), module),
+            )

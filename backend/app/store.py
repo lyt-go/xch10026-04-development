@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import sqlite3
 
-from app.seed import SEED_ROWS
+from app.seed import FINALIZATION_SEED_ROWS, SEED_ROWS, ensure_finalization_seed
 
 
 class Store:
@@ -26,22 +26,42 @@ class Store:
                     for name, rows in SEED_ROWS.items()
                 ],
             )
+            # 旧库补入本次新增的模块（先建空行，再交给 ensure 判断要不要填样例）
+            for name in FINALIZATION_SEED_ROWS:
+                db.execute(
+                    "INSERT OR IGNORE INTO modules VALUES (?, '[]')", (name,)
+                )
+            ensure_finalization_seed(db)
 
     def connect(self):
         return sqlite3.connect(self.path, timeout=10)
 
     @contextmanager
     def edit(self, module):
+        """写事务。支持嵌套：同一事务内可继续修订其它模块。
+
+        终孔回执、封孔交接等流程必须把钻孔、地层、申请、回执写在同一个
+        数据库事务里；旧实现每次 edit 另开连接，嵌套时会被 SQLite 的
+        BEGIN IMMEDIATE 锁住。
+        """
+        active = self.active.get()
+        if active:
+            db, records = active
+            if module not in records:
+                records[module] = self.read(db, module)
+            yield
+            return
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            records = self.read(db, module)
-            token = self.active.set((db, module, records))
+            records = {module: self.read(db, module)}
+            token = self.active.set((db, records))
             try:
                 yield
-                db.execute(
-                    "UPDATE modules SET records=? WHERE name=?",
-                    (json.dumps(records, ensure_ascii=False), module),
-                )
+                for name, rows in records.items():
+                    db.execute(
+                        "UPDATE modules SET records=? WHERE name=?",
+                        (json.dumps(rows, ensure_ascii=False), name),
+                    )
             finally:
                 self.active.reset(token)
 
@@ -53,13 +73,20 @@ class Store:
         return json.loads(row[0]) if row else []
 
     def module_names(self):
-        return sorted(SEED_ROWS)
+        with closing(self.connect()) as db:
+            return [
+                row[0] for row in db.execute("SELECT name FROM modules ORDER BY name")
+            ]
 
     def rows(self, module):
         active = self.active.get()
         if active:
-            db, current, records = active
-            return records if module == current else self.read(db, module)
+            db, records = active
+            # 事务内读取的模块也纳入快照：跨模块流程（终孔回执、封孔交接）
+            # 需要把读取到的申请/回执在同一事务里改写并提交。
+            if module not in records:
+                records[module] = self.read(db, module)
+            return records[module]
         with closing(self.connect()) as db:
             return self.read(db, module)
 

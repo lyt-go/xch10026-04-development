@@ -20,6 +20,11 @@ from fastapi.responses import StreamingResponse
 from app.schemas import ActionPayload, ActionResult, EntryPayload, PageResult
 from app.services import service_for
 from app.services.borehole_record import BoreholeRecordService
+from app.services.finalization import (
+    coverage_check,
+    finalization_summary,
+    handover_summary,
+)
 from app.services.survey_report import SurveyReportService
 from app.services.equipment_calib import EquipmentCalibService
 from app.services.quality_check import QualityCheckService
@@ -109,7 +114,9 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
+    entry, message = service.run_action(
+        entry_id, payload.action.strip(), payload.values
+    )
     return ActionResult(ok=entry is not None, message=message, entry=entry)
 
 
@@ -137,9 +144,41 @@ def cross_summary(
 
 @router.get("/borehole/{borehole_id}/chain")
 def borehole_chain(borehole_id: str) -> dict[str, Any]:
-    """钻孔完整数据链路查询。"""
+    """钻孔完整数据链路查询，附带终孔核验与回执/交接。"""
     service = BoreholeRecordService()
-    return service.query_borehole_with_chain(borehole_id)
+    result = service.query_borehole_with_chain(borehole_id)
+    if "error" in result:
+        raise HTTPException(status_code=404, detail=result["error"])
+    result["finalization"] = finalization_summary(borehole_id)
+    result["handover_detail"] = handover_summary(borehole_id)
+    return result
+
+
+@router.get("/borehole/{borehole_id}/coverage")
+def borehole_coverage(borehole_id: str) -> dict[str, Any]:
+    """分层覆盖核验：从孔口到孔底是否被已复核层段连续覆盖。"""
+    result = coverage_check(borehole_id)
+    if result.get("error"):
+        raise HTTPException(status_code=404, detail=result["error"])
+    return result
+
+
+@router.get("/handover/detail/{handover_id}")
+def handover_detail(handover_id: int) -> dict[str, Any]:
+    """封孔交接详情：实收层段、各层底、回执与当前分层的差异（只读）。"""
+    from app.services import finalization as fz
+
+    handover = fz.handover_by_id(handover_id)
+    if handover is None:
+        raise HTTPException(status_code=404, detail=f"封孔交接 {handover_id} 不存在")
+    receipt = fz.receipt_by_id(handover.get("回执ID", -1)) or fz.receipt_for_borehole(
+        handover.get("钻孔编号", "")
+    )
+    return {
+        "handover": handover,
+        "receipt": receipt,
+        "current_differences": fz.reseal_discrepancy(handover),
+    }
 
 
 @router.get("/report/{report_id}/completeness")

@@ -38,10 +38,11 @@ export async function runAction(
   key: string,
   id: number,
   action: string,
+  values: Record<string, unknown> = {},
 ): Promise<ActionResult> {
   const response = await request(`/api/${key}/${id}/actions`, {
     method: 'POST',
-    body: JSON.stringify({ action }),
+    body: JSON.stringify({ action, values }),
   })
   return await response.json()
 }
@@ -85,8 +86,20 @@ export async function fetchCrossSummary(module: string, entryId?: number): Promi
 }
 
 export async function fetchBoreholeChain(boreholeId: string): Promise<any> {
-  const response = await request(`/api/borehole/${boreholeId}/chain`)
+  const response = await request(`/api/borehole/${encodeURIComponent(boreholeId)}/chain`)
   if (!response.ok) throw new Error('钻孔链路查询失败')
+  return await response.json()
+}
+
+export async function fetchBoreholeCoverage(boreholeId: string): Promise<any> {
+  const response = await request(`/api/borehole/${encodeURIComponent(boreholeId)}/coverage`)
+  if (!response.ok) throw new Error('分层覆盖核验失败')
+  return await response.json()
+}
+
+export async function fetchHandoverDetail(handoverId: number): Promise<any> {
+  const response = await request(`/api/handover/detail/${handoverId}`)
+  if (!response.ok) throw new Error('封孔交接详情读取失败')
   return await response.json()
 }
 

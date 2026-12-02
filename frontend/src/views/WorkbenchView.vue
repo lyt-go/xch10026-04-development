@@ -149,6 +149,104 @@
             <span>{{ selectedRow[field] || '—' }}</span>
           </div>
         </div>
+
+        <!-- 钻孔详情：分层覆盖核验 + 终孔回执 + 已收料交接 -->
+        <div v-if="boreholeDetail && !boreholeDetail.error" class="finalization-panel">
+          <h4>分层覆盖核验（孔口到孔底）</h4>
+          <p class="coverage-line" :class="{ bad: !boreholeDetail.finalization.coverage.covered }">
+            {{ boreholeDetail.finalization.coverage.covered ? '已复核层段连续覆盖孔底' : '未连续覆盖：' + boreholeDetail.finalization.coverage.message }}
+            · 孔底 {{ boreholeDetail.finalization.coverage.target_depth }} 米
+          </p>
+          <div class="coverage-strip">
+            <div v-for="seg in boreholeDetail.finalization.coverage.reviewed_segments" :key="seg.层序编号"
+                 class="coverage-seg">
+              {{ seg.层序编号 }}：{{ seg.层顶深度 }}–{{ seg.层底深度 }} 米（{{ seg.岩土名称 }}）
+            </div>
+            <div v-for="gap in boreholeDetail.finalization.coverage.reviewed_gaps" :key="'gap'+gap.from"
+                 class="coverage-seg gap">
+              缺段 {{ gap.from }}–{{ gap.to }} 米
+            </div>
+            <div v-for="p in boreholeDetail.finalization.coverage.pending_ranges" :key="'p'+p.层序编号"
+                 class="coverage-seg pending">
+              待复核 {{ p.from }}–{{ p.to }} 米（{{ p.层序编号 }}）
+            </div>
+          </div>
+
+          <h4>终孔回执</h4>
+          <div v-if="boreholeDetail.finalization.receipt" class="receipt-block">
+            <p>
+              回执 {{ boreholeDetail.finalization.receipt.终孔回执号 }}
+              · 分层版 {{ boreholeDetail.finalization.receipt.采用分层版 }}
+              · 孔底 {{ boreholeDetail.finalization.receipt.孔底深度 }} 米
+              · 层界 {{ boreholeDetail.finalization.receipt.层界 }}
+            </p>
+            <div class="segment-list">
+              <span v-for="seg in boreholeDetail.finalization.receipt.层段" :key="seg.层序编号" class="segment-chip">
+                {{ seg.层序编号 }} {{ seg.层顶深度 }}–{{ seg.层底深度 }} 米
+              </span>
+            </div>
+          </div>
+          <p v-else class="empty-hint">尚未出具终孔回执</p>
+
+          <h4>封孔交接（从钻孔详情重开）</h4>
+          <div v-if="boreholeDetail.finalization.handovers.length" class="handover-list">
+            <button v-for="item in boreholeDetail.finalization.handovers" :key="item.id"
+                    class="link" type="button" @click="reopenHandover(item.id)">
+              {{ item.交接号 }} · {{ item.接收状态 }} · 实收层界 {{ item.实收层界 }} · 孔底 {{ item.实收孔底深度 }} 米
+            </button>
+          </div>
+          <p v-else class="empty-hint">暂无封孔交接</p>
+
+          <div v-if="handoverDetail" class="handover-detail">
+            <h4>交接 {{ handoverDetail.handover.交接号 }}</h4>
+            <p>
+              实收分层版 {{ handoverDetail.handover.采用分层版 }}
+              · 实收层界 {{ handoverDetail.handover.实收层界 }}
+              · 实收孔底 {{ handoverDetail.handover.实收孔底深度 }} 米
+              · 签收人 {{ handoverDetail.handover.签收人 || '—' }}
+            </p>
+            <div class="segment-list">
+              <span v-for="seg in handoverDetail.handover.实收层段" :key="seg.层序编号" class="segment-chip">
+                {{ seg.层序编号 }} {{ seg.层顶深度 }}–{{ seg.层底深度 }} 米
+              </span>
+            </div>
+            <div v-if="handoverDetail.current_differences.length" class="diff-list">
+              <p v-for="(diff, idx) in handoverDetail.current_differences" :key="idx" class="diff-line">
+                {{ diff.层序编号 }}：登记 {{ diff.登记层底 }} / 当前 {{ diff.当前层底 }}（{{ diff.说明 }}）
+              </p>
+            </div>
+            <p v-else class="empty-hint">交接登记与当前分层一致</p>
+            <button
+              v-if="handoverDetail.handover.接收状态 === '已发料'"
+              class="btn"
+              type="button"
+              @click="openRedispatchDialog(handoverDetail.handover.id)"
+            >
+              按核准后的更正重新发料
+            </button>
+          </div>
+        </div>
+
+        <!-- 封孔交接详情：直接从列表打开 -->
+        <div v-if="handoverDetail && meta.key === 'sealing_handover'" class="finalization-panel">
+          <h4>实收与回执核对</h4>
+          <p>
+            回执 {{ handoverDetail.handover.终孔回执号 }}
+            · 采用分层版 {{ handoverDetail.handover.采用分层版 }}
+            · 实收层界 {{ handoverDetail.handover.实收层界 }}
+            · 实收孔底 {{ handoverDetail.handover.实收孔底深度 }} 米
+            · 签收人 {{ handoverDetail.handover.签收人 || '—' }}
+          </p>
+          <div class="segment-list">
+            <span v-for="seg in handoverDetail.handover.实收层段" :key="seg.层序编号" class="segment-chip">
+              {{ seg.层序编号 }} {{ seg.层顶深度 }}–{{ seg.层底深度 }} 米
+            </span>
+          </div>
+          <p v-for="(diff, idx) in handoverDetail.current_differences" :key="idx" class="diff-line">
+            后续更正差异 — {{ diff.层序编号 }}：登记 {{ diff.登记层底 }} / 当前 {{ diff.当前层底 }}
+          </p>
+        </div>
+
         <div v-if="rowCrossChain" class="detail-chain">
           <h4>数据链路追溯</h4>
           <div class="chain-path">
@@ -158,8 +256,23 @@
             </span>
           </div>
         </div>
-        <button class="btn" type="button" @click="selectedRow = null; rowCrossChain = null">关闭</button>
+        <button class="btn" type="button" @click="closeDetail">关闭</button>
       </div>
+    </div>
+
+    <!-- 动作参数弹窗 -->
+    <div v-if="actionDialog" class="modal-backdrop" data-testid="action-modal">
+      <form class="modal" @submit.prevent="confirmActionDialog">
+        <h3>{{ actionDialog.action }} — {{ actionDialog.row[meta.fields[0]] }}</h3>
+        <label v-for="input in actionInputs" :key="input.field" class="create-field">
+          <span>{{ input.label }}</span>
+          <input v-model="actionDialogValues[input.field]" :data-testid="`action-input-${input.field}`" />
+        </label>
+        <div class="page-actions">
+          <button class="btn" type="button" @click="actionDialog = null">取消</button>
+          <button class="btn primary" data-testid="submit-action" type="submit">执行</button>
+        </div>
+      </form>
     </div>
 
     <div v-if="showCreate" class="modal-backdrop" data-testid="create-modal">
@@ -196,10 +309,13 @@ const {
   meta, rows, total, errorMessage, filters, filterFields,
   showCreate, creating, createValues, showCrossFeatures,
   crossSummary, selectedRow, rowCrossChain,
+  boreholeDetail, handoverDetail,
+  actionDialog, actionDialogValues, actionInputs,
   stats, statusSummary, boreholeProgress, stratumVisualData,
   testLinkageData, statusBadge,
   resetFilters, exportRows, openCreate, submitCreate,
-  runAction, loadCrossSummary, rowClick,
+  runAction, confirmActionDialog, loadCrossSummary, rowClick,
+  closeDetail, reopenHandover, openRedispatchDialog, reload,
 } = useWorkbench(moduleKeyRef)
 </script>
 

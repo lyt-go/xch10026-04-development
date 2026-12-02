@@ -204,22 +204,34 @@ class BaseModuleService:
         rows.append(entry)
         return entry, []
 
-    def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+    def run_action(
+        self, entry_id: int, action: str, values: dict[str, Any] | None = None
+    ) -> tuple[dict[str, Any] | None, str]:
         with store.edit(self.MODULE):
-            return self._run_action(entry_id, action)
+            return self._run_action(entry_id, action, values or {})
 
-    def _run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+    def _run_action(
+        self,
+        entry_id: int,
+        action: str,
+        values: dict[str, Any] | None = None,
+    ) -> tuple[dict[str, Any] | None, str]:
+        values = values or {}
         entry = store.find(self.MODULE, entry_id)
         if entry is None:
             return None, f"{self.ENTITY} {entry_id} 不存在或已归档"
         target = self.ACTION_RULES.get(action)
         if target is None:
             return None, f"动作「{action}」不属于{self.MODULE}可执行范围"
-
         # 跨模块操作前约束检查
         constraint_err = self._check_cross_constraint(entry, action, target)
         if constraint_err:
             return None, constraint_err
+
+        # 动作参数（如更正区间、签收人）由子类校验与应用
+        value_err = self._apply_action_values(entry, action, values)
+        if value_err:
+            return None, value_err
 
         hold = self.ACTION_HOLD
         if hold and action == hold["action"]:
@@ -232,14 +244,23 @@ class BaseModuleService:
             ):
                 return None, hold["message"]
 
-        entry["status"] = target
-        entry["pending"] = target not in ("已确认", self.STATUS_ORDER[-1])
+        status_override = entry.pop("__status_override__", None)
+        pending_override = entry.pop("__pending_override__", None)
+        entry["status"] = status_override or target
+        if pending_override is None:
+            entry["pending"] = entry["status"] not in ("已确认", self.STATUS_ORDER[-1])
+        else:
+            entry["pending"] = bool(pending_override)
         entry["abnormal"] = action in self.NEGATIVE_ACTIONS
 
         # 动作后副作用：联动上一级模块状态
         self._propagate_status_change(entry, action, target)
 
-        return entry, f"{self.ENTITY}已{action}"
+        note = entry.pop("操作回执说明", "")
+        message = f"{self.ENTITY}已{action}"
+        if note:
+            message = f"{message}；{note}"
+        return entry, message
 
     # ------------ 跨模块引用验证 ------------
 
@@ -286,6 +307,12 @@ class BaseModuleService:
         各子类应覆盖此方法实现领域特定约束。
         例如：borehole_record 终孔前地层须已划分；lab_test 开始试验前样品须已送检。
         """
+        return None
+
+    def _apply_action_values(
+        self, entry: dict[str, Any], action: str, values: dict[str, Any]
+    ) -> str | None:
+        """把动作参数写入记录；返回错误信息表示参数不合法。"""
         return None
 
     def _propagate_status_change(

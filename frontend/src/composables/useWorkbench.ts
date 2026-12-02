@@ -8,6 +8,8 @@ import {
   runAction as applyAction,
   fetchCrossSummary,
   fetchCrossChain,
+  fetchBoreholeChain,
+  fetchHandoverDetail,
 } from '@/api/backend-service'
 import type { EntryRow } from '@/data/types'
 
@@ -25,9 +27,22 @@ export function useWorkbench(moduleKey: Ref<string>) {
   const showCrossFeatures = computed(() =>
     ['borehole_record', 'stratum_layer', 'soil_sample', 'lab_test',
      'in_situ_test', 'bearing_capacity', 'survey_report', 'project_register',
-     'profile_section', 'parameter_stat', 'quality_check', 'data_archive']
+     'profile_section', 'parameter_stat', 'quality_check', 'data_archive',
+     'finalization_request', 'finalization_receipt', 'sealing_handover',
+     'stratum_correction']
      .includes(meta.key),
   )
+
+  // 需要在执行前填写参数的动作（后端由 values 承载）
+  const ACTION_INPUTS: Record<string, { field: string; label: string }[]> = {
+    '确认终孔': [{ field: '终孔申请号', label: '终孔申请号（按申请确认，可留空）' }],
+    '暂挂申请': [{ field: '备注', label: '暂挂原因' }],
+    '留出待复核段': [
+      { field: '拆分深度', label: '拆分起深（米）' },
+      { field: '到深度', label: '拆分止深（米，留空到层底）' },
+    ],
+    '登记签收': [{ field: '签收人', label: '签收人' }],
+  }
 
   const crossSummary = ref<any>(null)
   const selectedRow = ref<EntryRow | null>(null)
@@ -146,13 +161,75 @@ export function useWorkbench(moduleKey: Ref<string>) {
   }
 
   async function runAction(action: string, row: EntryRow) {
+    requestAction(action, row)
+  }
+
+  // 动作参数弹窗：有输入项的动作先收集参数
+  const actionDialog = ref<{ action: string; row: EntryRow } | null>(null)
+  const actionDialogValues = ref<Record<string, string>>({})
+  const actionInputs = computed<{ field: string; label: string }[]>(() =>
+    actionDialog.value ? actionInputsFor(actionDialog.value.action) : [],
+  )
+
+  function actionInputsFor(action: string) {
+    return ACTION_INPUTS[action] ?? []
+  }
+
+  function requestAction(action: string, row: EntryRow) {
+    const inputs = actionInputsFor(action)
+    if (!inputs.length) {
+      void executeAction(action, row, {})
+      return
+    }
+    actionDialogValues.value = Object.fromEntries(
+      inputs.map((item) => [item.field, '']),
+    )
+    actionDialog.value = { action, row }
+  }
+
+  async function executeAction(
+    action: string,
+    row: EntryRow,
+    values: Record<string, unknown> = {},
+  ) {
     errorMessage.value = ''
     try {
-      const result = await applyAction(meta.key, Number(row.id), action)
+      const result = await applyAction(meta.key, Number(row.id), action, values)
       if (!result.ok) throw new Error(result.message)
+      actionDialog.value = null
       await reload()
     } catch (error) {
       errorMessage.value = error instanceof Error ? error.message : '操作失败'
+    }
+  }
+
+  function confirmActionDialog() {
+    if (!actionDialog.value) return
+    void executeAction(
+      actionDialog.value.action,
+      actionDialog.value.row,
+      actionDialogValues.value,
+    )
+  }
+
+  const boreholeDetail = ref<any>(null)
+  const handoverDetail = ref<any>(null)
+
+  async function loadBoreholeDetail(boreholeId: string) {
+    boreholeDetail.value = null
+    try {
+      boreholeDetail.value = await fetchBoreholeChain(boreholeId)
+    } catch (error) {
+      errorMessage.value = error instanceof Error ? error.message : '钻孔详情读取失败'
+    }
+  }
+
+  async function loadHandoverDetail(handoverId: number) {
+    handoverDetail.value = null
+    try {
+      handoverDetail.value = await fetchHandoverDetail(handoverId)
+    } catch (error) {
+      errorMessage.value = error instanceof Error ? error.message : '交接详情读取失败'
     }
   }
 
@@ -167,12 +244,60 @@ export function useWorkbench(moduleKey: Ref<string>) {
 
   async function rowClick(row: EntryRow) {
     selectedRow.value = row
+    boreholeDetail.value = null
+    handoverDetail.value = null
     errorMessage.value = ''
     try {
       rowCrossChain.value = await fetchCrossChain(meta.key, Number(row.id))
     } catch {
       rowCrossChain.value = null
     }
+    // 钻孔详情：显示覆盖核验、回执与交接，供重开已收料交接
+    if (meta.key === 'borehole_record') {
+      await loadBoreholeDetail(String(row['钻孔编号'] || ''))
+    }
+    if (meta.key === 'sealing_handover') {
+      await loadHandoverDetail(Number(row.id))
+    }
+  }
+
+  function closeDetail() {
+    selectedRow.value = null
+    rowCrossChain.value = null
+    boreholeDetail.value = null
+    handoverDetail.value = null
+  }
+
+  async function reopenHandover(handoverId: number) {
+    await loadHandoverDetail(handoverId)
+  }
+
+  /** 从钻孔详情重新打开原交接后，按核准后的更正继续发料。 */
+  async function redispatchHandover(handoverId: number) {
+    errorMessage.value = ''
+    try {
+      const result = await applyAction(
+        'sealing_handover', handoverId, '更正后重新发料', {},
+      )
+      if (!result.ok) throw new Error(result.message)
+      await loadHandoverDetail(handoverId)
+      if (meta.key === 'borehole_record' && selectedRow.value) {
+        await loadBoreholeDetail(String(selectedRow.value['钻孔编号'] || ''))
+      }
+      await reload()
+    } catch (error) {
+      errorMessage.value = error instanceof Error ? error.message : '重新发料失败'
+    }
+  }
+
+  function openRedispatchDialog(handoverId: number) {
+    const target = handoverDetail.value?.handover
+    if (!target || target.id !== handoverId) return
+    if (target.接收状态 !== '已发料') {
+      errorMessage.value = '只有原材料尚未被收下（已发料未签收）时，才可按核准后的更正继续发料'
+      return
+    }
+    void redispatchHandover(handoverId)
   }
 
   let requestNumber = 0
@@ -213,6 +338,11 @@ export function useWorkbench(moduleKey: Ref<string>) {
     crossSummary,
     selectedRow,
     rowCrossChain,
+    boreholeDetail,
+    handoverDetail,
+    actionDialog,
+    actionDialogValues,
+    actionInputs,
     stats,
     statusSummary,
     boreholeProgress,
@@ -223,9 +353,13 @@ export function useWorkbench(moduleKey: Ref<string>) {
     exportRows,
     openCreate,
     submitCreate,
-    runAction,
+    runAction: requestAction,
+    confirmActionDialog,
     loadCrossSummary,
     rowClick,
+    closeDetail,
+    reopenHandover,
+    openRedispatchDialog,
     reload,
   }
 }

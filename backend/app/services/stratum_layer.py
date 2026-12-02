@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.services import finalization as fz
 from app.services.base import BaseModuleService
 from app.store import store
 
@@ -15,7 +16,12 @@ class StratumLayerService(BaseModuleService):
     LIST_FIELDS = ["所属钻孔", "层序编号", "层底深度", "岩土名称", "颜色描述", "包含物", "记录人", "备注说明"]
     REQUIRED_FIELDS = ["所属钻孔", "层序编号", "层底深度"]
     STATUS_ORDER = ["待划分", "已划分", "已复核", "有争议"]
-    ACTION_RULES = {"确认分层": "已划分", "提交复核": "已复核", "标记争议": "有争议"}
+    ACTION_RULES = {
+        "确认分层": "已划分",
+        "提交复核": "已复核",
+        "标记争议": "有争议",
+        "留出待复核段": "已复核",
+    }
     NEGATIVE_ACTIONS = []
 
     def _check_cross_constraint(
@@ -29,6 +35,26 @@ class StratumLayerService(BaseModuleService):
         bh_logs = [r for r in log_rows if r.get("钻孔编号") == borehole_id]
         if not any(r.get("status") == "已审阅" for r in bh_logs):
             return f"cross_constraint_stratum_{borehole_id}_drilling_log_not_reviewed"
+        return None
+
+    def _apply_action_values(
+        self, entry: dict[str, Any], action: str, values: dict[str, Any]
+    ) -> str | None:
+        if action == "留出待复核段":
+            depth = fz.parse_depth(values.get("拆分深度", values.get("在深度")))
+            end = fz.parse_depth(values.get("到深度"))
+            if depth is None:
+                return "缺少拆分深度"
+            if not (fz.layer_top(entry) - fz.EPS <= depth < fz.layer_bottom(entry) - fz.EPS):
+                return (
+                    f"拆分深度必须位于 {fz.fmt_depth(fz.layer_top(entry))}–"
+                    f"{fz.fmt_depth(fz.layer_bottom(entry))} 米之间"
+                )
+            _, message = fz.split_layer(entry["id"], depth, end, fz.PENDING_REVIEW)
+            entry["操作回执说明"] = message
+            entry["__status_override__"] = entry.get("status", fz.REVIEWED)
+        if action == "提交复核" and entry.get("status") == fz.PENDING_REVIEW:
+            entry["__status_override__"] = fz.REVIEWED
         return None
 
     def _propagate_status_change(
